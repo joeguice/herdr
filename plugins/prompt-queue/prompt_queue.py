@@ -319,7 +319,7 @@ class Herdr:
         self.request("notification.show", {"title": title, "body": body, "sound": "request"})
 
     def report_count(self, pane_id: str, count: int) -> None:
-        value = f"{count} queued" if count else None
+        value = f"{count} todo" if count else None
         self.request(
             "pane.report_metadata",
             {"pane_id": pane_id, "source": TOKEN_SOURCE, "tokens": {TOKEN_NAME: value}},
@@ -702,11 +702,10 @@ def warn_if_ended(store: Store, herdr: Herdr, pane_id: str, current_key: str | N
     count = len(queue["entries"]) if queue else 0
     if not count:
         return False
-    plural = "prompt" if count == 1 else "prompts"
-    title = f"{queue.get('label', 'Conversation')} ended with {count} queued {plural}"
+    title = f"{queue.get('label', 'Conversation')} ended with {count} todo"
     hint = resume_hint(queue)
     body = (
-        f"Resume with: {hint}" if hint else "Move them from another conversation's queue with o."
+        f"Resume with: {hint}" if hint else "Move them from another conversation's todo list with o."
     )
     try:
         herdr.notify(title, body)
@@ -744,14 +743,14 @@ def delivery_conversation(herdr: Herdr, expected: Conversation) -> Conversation:
 
     expected_identity = identity(expected)
     if expected_identity is None:
-        raise QueueError("Conversation identity is unavailable; keep this queue and reopen after binding")
+        raise QueueError("Conversation identity is unavailable; keep this todo list and reopen after binding")
     pane = herdr.pane(expected.pane_id)
     current = resolved_conversation(herdr, pane)
     if (pane.get("agent") != expected.agent or current.pane_id != expected.pane_id
             or identity(current) != expected_identity):
-        raise QueueError("Conversation changed or is unavailable; reopen the queue before delivery")
+        raise QueueError("Conversation changed or is unavailable; reopen the todo list before delivery")
     if not current.terminal_id:
-        raise QueueError("Live terminal identity is unavailable; queued prompt retained")
+        raise QueueError("Live terminal identity is unavailable; todo retained")
     return current
 
 
@@ -1225,13 +1224,13 @@ QUEUE_HINTS = [
     ("J/K", "move"),
     ("u", "undo"),
     ("p", "unmark"),
-    ("o", "other queues"),
+    ("o", "other todo lists"),
     ("q/ctrl+q", "close"),
 ]
 # ctrl+q toggles the popup closed (it is the suggested open key); ctrl+c also
 # closes because raw mode stops it from interrupting.
 CLOSE_KEYS = ("\x11", "\x03")
-OTHER_HINTS = [("enter", "move into this conversation"), ("x", "delete queue"), ("esc", "back")]
+OTHER_HINTS = [("enter", "move into this conversation"), ("x", "delete todo list"), ("esc", "back")]
 
 
 class QueueApp:
@@ -1262,7 +1261,7 @@ class QueueApp:
                 remember_pane_key(self.store.directory, self.conversation)
         except HerdrError as exc:
             self.conversation = fallback_conversation(self.pane_id)
-            self.message = f"Herdr unavailable ({exc.code}); showing the pane queue"
+            self.message = f"Herdr unavailable ({exc.code}); showing the pane todo list"
         with self.store.transaction() as data:
             queue = queue_for(data, self.conversation.key)
             if queue is not None:
@@ -1398,11 +1397,11 @@ class QueueApp:
         key, _ = self.others[self.other_selected]
         if self.confirm_delete != key:
             self.confirm_delete = key
-            self.message = "Press x again to delete that whole queue"
+            self.message = "Press x again to delete that whole todo list"
             return
         self.confirm_delete = None
         self.mutate(lambda data: delete_queue(data, key))
-        self.message = "Queue deleted (kept in deleted_queues of queues.json)"
+        self.message = "Todo list deleted (kept in deleted_queues of queues.json)"
 
     def with_editor(self, screen, initial: str, entry_id: str | None) -> str | None:
         title = "Edit prompt" if entry_id else "Add prompt"
@@ -1437,8 +1436,8 @@ class QueueApp:
             return rows
         if self.mode == "queue":
             count = len(self.entries)
-            title = f" Prompt queue — {self.conversation.label}"
-            right = f"{count} queued "
+            title = f" Todo — {self.conversation.label}"
+            right = f"{count} todo "
             screen.addstr(0, 0, clip(title, width - len(right) - 1), curses.A_BOLD)
             screen.addstr(0, max(width - len(right) - 1, 0), right)
             subtitle = (
@@ -1447,7 +1446,7 @@ class QueueApp:
             screen.addstr(1, 0, clip(subtitle, width - 1), curses.A_DIM)
             list_height = max(3, (height - 4) // 2)
             if not self.entries:
-                screen.addstr(3, 2, clip("Queue is empty. Press a to add a prompt.", width - 3), curses.A_DIM)
+                screen.addstr(3, 2, clip("Todo list is empty. Press a to add a prompt.", width - 3), curses.A_DIM)
             top = max(0, self.selected - list_height + 1)
             for row, index in enumerate(range(top, min(top + list_height, count))):
                 entry = self.entries[index]
@@ -1469,10 +1468,10 @@ class QueueApp:
                     screen.addstr(preview_top + offset, 1, line)
             hints = QUEUE_HINTS
         else:
-            screen.addstr(0, 0, clip(" Other conversations' queues", width - 1), curses.A_BOLD)
+            screen.addstr(0, 0, clip(" Other conversations' todo lists", width - 1), curses.A_BOLD)
             screen.addstr(1, 0, clip(f" moving into: {self.conversation.label}", width - 1), curses.A_DIM)
             if not self.others:
-                screen.addstr(3, 2, clip("No other queues have prompts.", width - 3), curses.A_DIM)
+                screen.addstr(3, 2, clip("No other todo lists have prompts.", width - 3), curses.A_DIM)
             top = max(0, self.other_selected - (height - 6))
             for row, index in enumerate(range(top, min(len(self.others), top + height - 5))):
                 key, queue = self.others[index]
@@ -1702,7 +1701,7 @@ def print_queue(conversation: Conversation, queue: dict[str, Any] | None, as_jso
     if as_json:
         print(json.dumps({"key": conversation.key, "label": conversation.label, "entries": entries}, indent=2, ensure_ascii=False))
         return
-    print(f"{conversation.label} ({conversation.key}): {len(entries)} queued")
+    print(f"{conversation.label} ({conversation.key}): {len(entries)} todo")
     for index, entry in enumerate(entries, 1):
         marker = " [inserted]" if entry.get("pending") else ""
         first_line = entry["text"].split("\n", 1)[0]

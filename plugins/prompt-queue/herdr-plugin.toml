@@ -1,6 +1,6 @@
 id = "joeguice.prompt-queue"
 name = "Prompt queue"
-version = "0.1.2"
+version = "0.1.3"
 min_herdr_version = "0.9.3"
 description = "Queue prompts per agent conversation and insert them into the prompt later"
 platforms = ["linux", "macos"]
@@ -11,7 +11,7 @@ command = ["python3", "prompt_queue.py", "startup"]
 
 [[actions]]
 id = "open"
-title = "Open prompt queue"
+title = "Open todo list"
 contexts = ["pane"]
 command = ["python3", "prompt_queue.py", "open"]
 
@@ -19,13 +19,13 @@ command = ["python3", "prompt_queue.py", "open"]
 # This action neither pastes nor submits queued entries.
 [[actions]]
 id = "reconcile"
-title = "Refresh recovered queues"
+title = "Refresh recovered todo lists"
 contexts = ["pane"]
 command = ["python3", "prompt_queue.py", "startup"]
 
 [[panes]]
 id = "queue"
-title = "Prompt queue"
+title = "Todo"
 placement = "popup"
 width = "80%"
 height = "70%"
