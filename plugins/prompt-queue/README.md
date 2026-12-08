@@ -6,6 +6,10 @@ focused agent pane, then add, edit, reorder, or delete entries. You can also
 insert one into the agent's prompt. An inserted prompt is removed from the
 queue when you submit it.
 
+Its interface calls each conversation's queue a todo list (the sidebar count
+reads like `3 todo`); the plugin id, `$queue` token, and `queues.json` state keep
+their original names.
+
 It uses only the public plugin API and needs Python 3 (standard library only) on
 Linux or macOS.
 
@@ -23,7 +27,7 @@ to the Herdr server's `~/.config/herdr/config.toml`:
 key = ["ctrl+q", "prefix+shift+q"]
 type = "plugin_action"
 command = "joeguice.prompt-queue.open"
-description = "prompt queue"
+description = "todo"
 ```
 
 `ctrl+q` is a direct chord, so programs inside panes no longer receive it; drop
@@ -33,7 +37,7 @@ custom commands when it uses `--remote-keybindings server`. With the default
 `local` keybindings, Herdr does not bind them at all.
 
 To show the count in the Agent sidebar, add the `$queue` token to a row. It
-reads like `3 queued` and disappears when the queue is empty:
+reads like `3 todo` and disappears when the todo list is empty:
 
 ```toml
 [ui.sidebar.agents]

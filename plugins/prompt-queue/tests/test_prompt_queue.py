@@ -776,7 +776,7 @@ class ConversationEndedTests(CommandTestCase):
         self.run_cli("hook", env=self.event("pane.agent_status_changed", agent_status="unknown"))
         self.assertEqual(
             self.notifications(),
-            [("notify", "claude · project ended with 1 queued prompt", "Resume with: claude --resume sess-1")],
+            [("notify", "claude · project ended with 1 todo", "Resume with: claude --resume sess-1")],
         )
 
     def test_new_session_in_the_same_pane_warns_about_the_previous_one(self):
