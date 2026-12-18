@@ -239,6 +239,16 @@ pub(crate) fn receive(socket_path: &Path, token: &str) -> io::Result<ReceivedHan
     let manifest_line = read_line_unbuffered(&mut stream)?;
     let manifest: HandoffManifest =
         serde_json::from_str(&manifest_line).map_err(io::Error::other)?;
+    let mut terminal_ids = std::collections::HashSet::new();
+    for id in manifest
+        .panes
+        .iter()
+        .filter_map(|pane| pane.terminal_id.as_ref())
+    {
+        if !terminal_ids.insert(id) {
+            return Err(io::Error::other("duplicate terminal identity in handoff"));
+        }
+    }
     if manifest.version != HANDOFF_VERSION {
         return Err(io::Error::other(format!(
             "unsupported handoff version {}",
