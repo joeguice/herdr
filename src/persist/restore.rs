@@ -581,6 +581,12 @@ fn restore_tab(
         let imported_runtime = old_pane_id.and_then(|old_id| imported_panes.remove(&old_id));
         let was_imported = imported_runtime.is_some();
         #[cfg(unix)]
+        let imported_id = imported_runtime
+            .as_ref()
+            .and_then(|imported| imported.state.terminal_id.clone());
+        #[cfg(not(unix))]
+        let imported_id: Option<TerminalId> = None;
+        #[cfg(unix)]
         let handoff_agent_state = imported_runtime
             .as_ref()
             .and_then(|imported| imported.state.agent_state.clone());
@@ -686,9 +692,12 @@ fn restore_tab(
 
         match runtime_result {
             Ok(runtime) => {
-                let terminal_id = TerminalId::alloc();
+                let terminal_id = imported_id.unwrap_or_else(TerminalId::alloc);
                 let mut terminal = TerminalState::new(terminal_id.clone(), cwd.clone());
                 if was_imported {
+                    // The PTY was seeded before its reader started. No OSC
+                    // change event will arrive for an unchanged idle title.
+                    terminal.set_terminal_title(runtime.terminal_title());
                     if let Some(argv) = saved_launch_argv {
                         terminal = terminal.with_launch_argv(argv).with_respawn_shell_on_exit();
                     }
@@ -1993,6 +2002,11 @@ mod tests {
                 .unwrap();
             let mut state = runtime.handoff_runtime_state(pane_id.raw());
             state.agent_state = terminals.values().next().unwrap().handoff_agent_state();
+            // Idle agents may not emit another title until their next turn.
+            let title = "12345678-1234-4234-8234-12345... | project";
+            state.terminal_title = Some(title.into());
+            let original_id = terminals.values().next().unwrap().id.clone();
+            state.terminal_id = Some(original_id.clone());
             let state = serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
             let mut imports = HashMap::from([(
                 pane_id.raw(),
@@ -2015,6 +2029,9 @@ mod tests {
             drop(restored_runtimes);
             drop(runtimes);
             let terminal = restored_terminals.values_mut().next().unwrap();
+            assert_eq!(terminal.id, original_id);
+            assert_eq!(terminal.terminal_title.as_deref(), Some(title));
+            assert_eq!(terminal.terminal_title_stripped().as_deref(), Some(title));
             assert_eq!(terminal.state, state_before_handoff);
             terminal.set_detected_state(Some(crate::detect::Agent::Pi), AgentState::Idle);
             assert_eq!(

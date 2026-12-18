@@ -350,16 +350,19 @@ def pane_key(pane_id: str) -> str:
     return f"pane:{pane_id}"
 
 
+def codex_title(pane: dict[str, Any]) -> str:
+    # Stripping a leading spinner can leave a bare "| " before the UUID.
+    title = pane.get("terminal_title") or pane.get("terminal_title_stripped")
+    return title.strip() if isinstance(title, str) else ""
+
+
 def codex_title_prefix(pane: dict[str, Any]) -> str:
-    # Managed title order: optional spinner, session-id, project. Codex 0.165.0
-    # can shorten the UUID's final group to five characters followed by "...".
-    title = pane.get("terminal_title_stripped") or pane.get("terminal_title") or ""
-    if not isinstance(title, str):
-        return ""
+    # Managed activity, session-id, project. Codex may truncate the final
+    # UUID group to five characters followed by "...".
     match = re.match(
-        r"^(?:[\u2800-\u28ff](?: \| |\s+))?"
+        r"^(?:[\u2800-\u28ff](?: \| |\s+)|Action Required \| )?"
         r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{5,12})(\.\.\.)?(?: \| |$)",
-        title.strip(),
+        codex_title(pane),
     )
     return match[1] if match and ((len(match[1]) == 36 and not match[2])
                                  or (len(match[1]) == 29 and match[2])) else ""
@@ -656,10 +659,14 @@ def write_cache(directory: pathlib.Path, name: str, cache: dict[str, Any]) -> No
         pass
 
 
-def report_count(herdr: Herdr, directory: pathlib.Path, pane_id: str, count: int) -> None:
+def report_count(herdr: Herdr, directory: pathlib.Path, pane_id: str, count: int,
+                 *, pane: dict[str, Any] | None = None) -> None:
     cache = read_cache(directory, COUNTS_CACHE)
-    # Only clear a token this plugin reported; Herdr drops tokens on restart.
-    if cache.get(pane_id, 0) == count:
+    # A live reconciliation can reset the cache while the old badge remains.
+    # A restart can also lose the badge while a cached count survives.
+    desired = f"{count} todo" if count else None
+    if cache.get(pane_id, 0) == count and (
+            pane is None or (pane.get("tokens") or {}).get(TOKEN_NAME) == desired):
         return
     try:
         herdr.report_count(pane_id, count)
@@ -751,6 +758,8 @@ def delivery_conversation(herdr: Herdr, expected: Conversation) -> Conversation:
         raise QueueError("Conversation changed or is unavailable; reopen the todo list before delivery")
     if not current.terminal_id:
         raise QueueError("Live terminal identity is unavailable; todo retained")
+    if current.agent == "codex" and codex_title(pane).startswith("Action Required | "):
+        raise QueueError("Codex requires attention before delivery; todo retained")
     return current
 
 
@@ -765,6 +774,9 @@ def sync_pane(
     recover_drafts(store, conversation)
     runtime = input_runtime()
     verified = conversation.session is not None and pane.get("agent") == conversation.agent
+    if conversation.agent == "codex" and codex_title(pane).startswith("Action Required | "):
+        # The queue is visible, but a delayed working event cannot prove submission.
+        verified = False
     with store.transaction() as data:
         binding = pane.get("agent_session")
         if (conversation.agent == "codex" and isinstance(binding, dict)
@@ -800,7 +812,7 @@ def sync_pane(
             if working and verified:
                 consume_pending(data, conversation.pane_id, time.time(), conversation_key=conversation.key)
         count = entry_count(data, conversation.key)
-    report_count(herdr, store.directory, conversation.pane_id, count)
+    report_count(herdr, store.directory, conversation.pane_id, count, pane=pane)
     return conversation
 
 
@@ -1286,11 +1298,12 @@ class QueueApp:
         self.selected = min(self.selected, max(len(self.entries) - 1, 0))
         self.other_selected = min(self.other_selected, max(len(self.others) - 1, 0))
         try:
-            current = resolved_conversation(self.herdr, self.herdr.pane(self.pane_id))
-            count = len(self.entries) if current.key == self.conversation.key else 0
+            pane = self.herdr.pane(self.pane_id)
+            current = resolved_conversation(self.herdr, pane)
         except HerdrError:
-            count = 0
-        report_count(self.herdr, self.store.directory, self.pane_id, count)
+            return
+        # A popup may outlive the conversation it opened for.
+        report_count(self.herdr, self.store.directory, self.pane_id, entry_count(data, current.key), pane=pane)
 
     def current(self) -> dict[str, Any] | None:
         return self.entries[self.selected] if self.entries else None

@@ -458,6 +458,58 @@ class CommandTests(CommandTestCase):
         self.run_cli("startup")
         self.assertEqual(self.fake.calls, [("count", "w1:p1", 1)])
 
+    def test_reconcile_clears_previous_sessions_badge_even_after_cache_reset(self):
+        self.run_cli("add", "--pane", "w1:p1", "belongs to previous session")
+        self.fake.panes_by_id["w1:p1"] = {**claude_pane(session="replacement"),
+                                          "tokens": {"queue": "1 todo"}}
+        self.fake.calls.clear()
+        self.run_cli("startup")
+        self.assertEqual(self.fake.calls, [("count", "w1:p1", 0)])
+        self.assertEqual(self.queue_texts(), ["belongs to previous session"])
+
+    def test_recovery_repairs_missing_live_badge_despite_matching_cache(self):
+        self.run_cli("add", "--pane", "w1:p1", "queued")
+        pane = self.fake.panes_by_id["w1:p1"]
+        self.fake.calls.clear()
+        event = {"event": "pane.agent_detected", "data": {"pane_id": "w1:p1"}}
+        self.run_cli("hook", env={"HERDR_PLUGIN_EVENT_JSON": json.dumps(event)})
+        pane["tokens"] = {"queue": "1 todo"}
+        self.run_cli("hook", env={"HERDR_PLUGIN_EVENT_JSON": json.dumps(event)})
+        self.assertEqual(self.fake.calls, [("count", "w1:p1", 1)])
+
+    def test_raw_spinner_with_separator_recovers_title_despite_stripped_separator(self):
+        title = CODEX_SESSION[:29] + "... | project"
+        pane = {**codex_pane("⠋ | " + title), "terminal_title_stripped": "| " + title}
+        self.fake.panes_by_id["w1:p1"] = pane
+        self.assertEqual(pq.resolved_conversation(self.fake, pane).key,
+                         "session:herdr:codex:id:" + CODEX_SESSION)
+        pane["terminal_title"] = "unrelated | " + title
+        pane["terminal_title_stripped"] = title
+        self.assertIsNone(pq.resolved_conversation(self.fake, pane).session)
+
+    def test_action_required_restores_queue_without_allowing_delivery_or_consumption(self):
+        self.fake.panes_by_id["w1:p1"] = codex_pane()
+        self.run_cli("add", "--pane", "w1:p1", "still queued")
+        key = "session:herdr:codex:id:" + CODEX_SESSION
+        store = pq.Store(self.state)
+        entry = store.read()["queues"][key]["entries"][0]
+        self.run_cli("insert", "--pane", "w1:p1", entry["id"])
+        pane = codex_pane("Action Required | " + CODEX_SESSION[:29] + "... | project")
+        self.fake.panes_by_id["w1:p1"] = pane
+        self.fake.calls.clear()
+        self.run_cli("startup")
+        self.assertEqual(self.fake.calls, [("count", "w1:p1", 1)])
+        with mock.patch.object(pq.time, "time", return_value=time.time() + 10):
+            pq.sync_pane(store, self.fake, pane, working=True)
+        app = pq.QueueApp(store, self.fake, "w1:p1")
+        app.load()
+        self.assertEqual([e["text"] for e in app.entries], ["still queued"])
+        self.assertFalse(app.insert())
+        self.assertFalse(app.send())
+        self.assertFalse(any(c[0] in ("paste", "submit") for c in self.fake.calls))
+        self.fake.codex_lock_ids.clear()
+        self.assertIsNone(pq.resolved_conversation(self.fake, pane).session)
+
     def test_queue_follows_session_into_a_restored_pane(self):
         self.run_cli("add", "--pane", "w1:p1", "before crash")
         # After a restore the same native session can come back in another pane.
@@ -700,6 +752,16 @@ class DeliveryTransitionTests(CommandTestCase):
         app.load()
         self.fake.calls.clear()
         return app
+
+    def test_stale_popup_refresh_reports_current_queue_without_adopting_it(self):
+        app = self.app_with_entry()
+        self.fake.panes_by_id["w1:p1"] = claude_pane(session="replacement")
+        self.run_cli("add", "--pane", "w1:p1", "new session")
+        self.fake.calls.clear()
+        app.refresh()
+        self.assertEqual(self.fake.calls, [("count", "w1:p1", 1)])
+        self.assertEqual([e["text"] for e in app.entries], ["owned prompt"])
+        self.assertFalse(app.send())
 
     def test_popup_refuses_replacement_unbound_exited_and_missing_panes(self):
         app = self.app_with_entry()
