@@ -160,6 +160,7 @@ pub struct TerminalState {
     pub respawn_shell_on_exit: bool,
     recent_agent_process_exit: Option<RecentAgentProcessExit>,
     agent_process_acquisition_pending: bool,
+    native_resume_pending_idle: bool,
     pub pending_agent_resume_plan: Option<crate::agent_resume::AgentResumePlan>,
     pub restore_error: Option<String>,
 }
@@ -200,6 +201,7 @@ impl TerminalState {
             respawn_shell_on_exit: false,
             recent_agent_process_exit: None,
             agent_process_acquisition_pending: false,
+            native_resume_pending_idle: false,
             pending_agent_resume_plan: None,
             restore_error: None,
         }
@@ -254,13 +256,29 @@ impl TerminalState {
         self.agent_process_acquisition_pending = snapshot.acquisition_pending;
     }
 
+    pub(crate) fn begin_native_resume(&mut self) {
+        self.native_resume_pending_idle = true;
+        self.codex_prompt_ready = false;
+    }
+
     pub(crate) fn finish_agent_process_acquisition(&mut self) -> bool {
-        let reached_idle = self.agent_process_acquisition_pending && self.state == AgentState::Idle;
-        let suppress_completion = reached_idle && self.recent_agent_process_exit.is_none();
+        let idle = self.state == AgentState::Idle;
+        let reached_idle = self.agent_process_acquisition_pending && idle;
         if reached_idle {
             self.agent_process_acquisition_pending = false;
         }
-        suppress_completion
+
+        // Native resume starts an existing conversation with no new prompt. Its
+        // startup spinner can look like work before the first ready composer.
+        let resume_idle = self.native_resume_pending_idle && idle;
+        if self.recent_agent_process_exit.is_some() {
+            self.native_resume_pending_idle = false;
+            return false;
+        }
+        if resume_idle && (self.detected_agent != Some(Agent::Codex) || self.codex_prompt_ready) {
+            self.native_resume_pending_idle = false;
+        }
+        reached_idle || resume_idle
     }
 
     pub(crate) fn terminal_title_stripped(&self) -> Option<String> {
@@ -2191,9 +2209,10 @@ impl TerminalState {
     pub fn observe_codex_prompt_ready(&mut self, ready: bool) -> Option<TerminalStateMutation> {
         if self.detected_agent != Some(Agent::Codex)
             || self.recent_agent_process_exit.is_some()
-            || !self.managed_agent.is_some_and(|managed| {
-                managed.kind == Agent::Codex && managed.phase != ManagedAgentPhase::Active
-            })
+            || !(self.native_resume_pending_idle
+                || self.managed_agent.is_some_and(|managed| {
+                    managed.kind == Agent::Codex && managed.phase != ManagedAgentPhase::Active
+                }))
             || self.codex_prompt_ready == ready
         {
             return None;
@@ -2357,6 +2376,7 @@ impl TerminalState {
         self.respawn_shell_on_exit = false;
         self.recent_agent_process_exit = None;
         self.agent_process_acquisition_pending = false;
+        self.native_resume_pending_idle = false;
         self.pending_agent_resume_plan = None;
         self.clear_agent_name();
     }

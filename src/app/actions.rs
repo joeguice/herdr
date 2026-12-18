@@ -3186,6 +3186,46 @@ mod tests {
     }
 
     #[test]
+    fn completion_guard_native_codex_resume_ignores_startup_spinner() {
+        let mut app = app_with_workspaces(&["active", "background"]);
+        app.active = Some(0);
+        let pane_id = app.workspaces[1].tabs[0].root_pane;
+        let terminal_id = app.workspaces[1].panes[&pane_id]
+            .attached_terminal_id
+            .clone();
+        app.terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .begin_native_resume();
+
+        let report = |state| AppEvent::StateChanged {
+            pane_id,
+            agent: Some(Agent::Codex),
+            state,
+            visible_blocker: false,
+            visible_working: state == AgentState::Working,
+            process_exited: false,
+            observed_at: Instant::now(),
+        };
+        for state in [AgentState::Idle, AgentState::Working, AgentState::Idle] {
+            app.handle_app_event(report(state));
+        }
+        assert!(app.workspaces[1].panes[&pane_id].seen);
+        assert_eq!(app.terminals[&terminal_id].last_agent_completion_seq, None);
+
+        app.handle_app_event(AppEvent::CodexPromptObserved {
+            pane_id,
+            ready: true,
+        });
+        app.handle_app_event(report(AgentState::Working));
+        app.handle_app_event(report(AgentState::Idle));
+        assert!(!app.workspaces[1].panes[&pane_id].seen);
+        assert!(app.terminals[&terminal_id]
+            .last_agent_completion_seq
+            .is_some());
+    }
+
+    #[test]
     fn completion_guard_first_work_finishes_without_prior_idle() {
         assert_completion_guard_sequence(true, &[AgentState::Working, AgentState::Idle], true);
     }

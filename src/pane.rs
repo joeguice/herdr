@@ -319,7 +319,9 @@ async fn publish_codex_prompt_observation(
 ) {
     let ready = agent == Some(Agent::Codex)
         && !process_exited
-        && detection.is_some_and(|detection| detection.state == AgentState::Unknown)
+        && detection.is_some_and(|detection| {
+            matches!(detection.state, AgentState::Unknown | AgentState::Idle)
+        })
         && codex_prompt_ready(content);
     if ready == *last_ready {
         return;
